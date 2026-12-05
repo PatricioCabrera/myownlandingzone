@@ -1,0 +1,74 @@
+# CloudLaunchpad's CI role. Created by that repository, adopted here on 2026-12-05.
+# One role for plan (pull requests) and apply (the production Environment), as it
+# was built; splitting it in two is part of CloudLaunchpad's CI rework.
+#
+# Grow it per resource type the project adds, never ahead of what is deployed.
+components:
+  terraform:
+    ci-role-cloudlaunchpad:
+      metadata:
+        component: project-ci-role
+      backend:
+        s3:
+          workspace_key_prefix: myownlandingzone/ci-role-cloudlaunchpad
+      vars:
+        project: CloudLaunchpad
+        role_name: github-actions-terraform
+        role_description: Assumed by GitHub Actions via OIDC no static credentials
+        # Created before July 2026, so the sub claim still uses the mutable owner/repo form.
+        github_subjects:
+          - repo:PatricioCabrera/CloudLaunchpad:pull_request
+          - repo:PatricioCabrera/CloudLaunchpad:environment:production
+        managed_policy_arns:
+          - arn:aws:iam::aws:policy/ReadOnlyAccess
+        inline_policies:
+          # Plan and apply take a lock file next to the state.
+          terraform-state-lock:
+            - actions: [s3:PutObject, s3:DeleteObject, s3:GetObject]
+              resources: ['arn:aws:s3:::tfstate-{{ env "WORKLOADS_ACCOUNT_ID" }}-us-east-1-an/*']
+            - actions: [s3:ListBucket]
+              resources: ['arn:aws:s3:::tfstate-{{ env "WORKLOADS_ACCOUNT_ID" }}-us-east-1-an']
+          # The networking module. EC2 write actions take no resource-level ARN here.
+          networking-write:
+            - actions:
+                - ec2:CreateVpc
+                - ec2:DeleteVpc
+                - ec2:ModifyVpcAttribute
+                - ec2:CreateSubnet
+                - ec2:DeleteSubnet
+                - ec2:ModifySubnetAttribute
+                - ec2:CreateInternetGateway
+                - ec2:DeleteInternetGateway
+                - ec2:AttachInternetGateway
+                - ec2:DetachInternetGateway
+                - ec2:CreateRouteTable
+                - ec2:DeleteRouteTable
+                - ec2:CreateRoute
+                - ec2:DeleteRoute
+                - ec2:AssociateRouteTable
+                - ec2:DisassociateRouteTable
+                - ec2:ReplaceRouteTableAssociation
+                - ec2:CreateFlowLogs
+                - ec2:DeleteFlowLogs
+                - ec2:CreateTags
+                - ec2:DeleteTags
+              resources: ['*']
+            - actions:
+                - logs:CreateLogGroup
+                - logs:DeleteLogGroup
+                - logs:PutRetentionPolicy
+                - logs:TagResource
+                - logs:UntagResource
+                - logs:ListTagsForResource
+              resources: ['arn:aws:logs:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:log-group:/vpc/*']
+            # The flow-logs service role, not this one: no self-modifying access.
+            - actions:
+                - iam:CreateRole
+                - iam:DeleteRole
+                - iam:GetRole
+                - iam:PutRolePolicy
+                - iam:DeleteRolePolicy
+                - iam:GetRolePolicy
+                - iam:TagRole
+                - iam:UntagRole
+              resources: ['arn:aws:iam::{{ env "WORKLOADS_ACCOUNT_ID" }}:role/vpc-flow-logs-role']

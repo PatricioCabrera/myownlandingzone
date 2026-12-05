@@ -1,9 +1,12 @@
-# Runs as the workloads account. Its state bucket predates this repo.
+# Runs as the workloads account. Its state bucket predates this repo: CloudLaunchpad's
+# bootstrap created it, and tfstate adopted it, so it keeps that project's name.
 import:
   - catalog/defaults
+  - catalog/tfstate
   - catalog/ip-allocations
   - catalog/budget
   - catalog/ci-identity
+  - catalog/ci-roles/cloudlaunchpad
 
 vars:
   stage: workloads
@@ -21,6 +24,9 @@ terraform:
 # it is run by a person. ci-identity must stay that way: see docs/ci.md.
 components:
   terraform:
+    tfstate:
+      vars:
+        bucket_name: 'tfstate-{{ env "WORKLOADS_ACCOUNT_ID" }}-us-east-1-an'
     ip-allocations:
       settings:
         ci:

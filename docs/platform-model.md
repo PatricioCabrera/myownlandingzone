@@ -35,7 +35,7 @@ That replaces a shared permissions boundary here. A boundary earns its place whe
 
 The tradeoff: a CI role that can create IAM roles can reach admin inside its account. SCPs still apply, the account is disposable, and every permission change goes through a reviewed PR.
 
-An account holds one OIDC provider per issuer URL, so the GitHub provider belongs to the platform (`ci-identity`), not to whichever project created it first. Projects read it with a data source and keep only their own roles.
+An account holds one OIDC provider per issuer URL, so the GitHub provider belongs to the platform (`ci-identity`), not to whichever project created it first. Project CI roles live here too, one `project-ci-role` instance per project, applied by a person: a pipeline that edits its own role can grant itself anything. A project that needs a new permission asks for it with a change to its YAML in `stacks/catalog/ci-roles/`.
 
 SCPs do not apply to the management account, so it is protected differently: no OIDC provider and no CI role ever exist there. Only people sign in to it. A role in `workloads` cannot reach it, because nothing in management trusts that role. This repo's CI can plan and report, but `organization` and `identity-center` are applied by a person.
 

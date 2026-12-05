@@ -21,7 +21,9 @@ My personal AWS foundation, defined as code: the organization, accounts, guardra
 | `tfstate` | `identity` | The state bucket for that account |
 | `budget` | `workloads` | Account-wide monthly budget, Cost Anomaly Detection and their SNS topic |
 | `ip-allocations` | `workloads` | CIDR ranges reserved per project, published to SSM |
-| `ci-identity` | `workloads` | The roles GitHub Actions assumes: read-only for plans, scoped write for applies |
+| `tfstate` | `workloads` | The state bucket for that account, adopted from CloudLaunchpad, which created it |
+| `ci-identity` | `workloads` | The GitHub OIDC provider, and this repository's CI roles: read-only for plans, scoped write for applies |
+| `ci-role-<project>` | `workloads` | One project's CI role, from the `project-ci-role` component; its permissions are stack configuration |
 | `network` | none yet | A VPC for platform or shared infrastructure, when one is needed |
 
 Identity Center itself cannot be created by Terraform in a management account, and the identity source cannot either. Both are console steps in the bootstrap.
