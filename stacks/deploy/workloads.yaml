@@ -37,7 +37,8 @@ components:
         anomaly_subscription_name: immediate_subscription_cloudlaunchpad
     ci-identity:
       vars:
-        # CloudLaunchpad created this account's GitHub OIDC provider and still owns it.
-        create_oidc_provider: false
+        # Adopted from CloudLaunchpad, which created it. One provider per issuer URL
+        # per account, so every project's CI trusts this one.
+        create_oidc_provider: true
         apply_environment: workloads
         state_bucket: 'tfstate-{{ env "WORKLOADS_ACCOUNT_ID" }}-us-east-1-an'
