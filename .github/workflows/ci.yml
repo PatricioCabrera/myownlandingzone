@@ -367,14 +367,25 @@ jobs:
           path: plans
 
       # Asking for an approval to apply nothing teaches people to approve blindly.
+      # find, not plans/*/: download-artifact makes one directory per artifact
+      # only when there are several. A single plan lands directly in plans/.
       - id: matrix
         run: |
           matrix='[]'
-          for dir in plans/*/; do
-            if [ "$(cat "${dir}changes")" -gt 0 ]; then
-              matrix="$(jq -c --slurpfile meta "${dir}meta.json" '. + $meta' <<< "${matrix}")"
+          found=0
+          while IFS= read -r changes_file; do
+            found=$((found + 1))
+            dir="$(dirname "${changes_file}")"
+            if [ "$(cat "${changes_file}")" -gt 0 ]; then
+              matrix="$(jq -c --slurpfile meta "${dir}/meta.json" '. + $meta' <<< "${matrix}")"
             fi
-          done
+          done < <(find plans -type f -name changes)
+          # A plan job succeeded, so at least one result must be here. Finding
+          # none means this step is broken, not that there is nothing to apply.
+          if [ "${found}" -eq 0 ]; then
+            echo "::error::No plan results found under plans/"
+            exit 1
+          fi
           echo "matrix=${matrix}" >> "${GITHUB_OUTPUT}"
           echo "Plans with changes: \`${matrix}\`" >> "${GITHUB_STEP_SUMMARY}"
 
