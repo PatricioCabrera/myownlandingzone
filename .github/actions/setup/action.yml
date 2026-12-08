@@ -10,7 +10,7 @@ runs:
         # The wrapper captures stdout for step outputs and mangles exit codes and pipes.
         terraform_wrapper: false
 
-    - uses: cloudposse/github-action-setup-atmos@ad511faf93143d80f9f73ebdbc00dbdcea6d6bb0 # v3.7.0
+    - uses: cloudposse/github-action-setup-atmos@0f4e8270f912595d1fc45c4fe1cd47c8de155f31 # v3.8.0
       with:
         atmos-version: 1.233.2
         install-wrapper: false
