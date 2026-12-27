@@ -1,0 +1,215 @@
+# Agencia Tracker's roles: a private repository, Lambda behind API Gateway, Aurora DSQL.
+# Four roles, so no credential does more than its job:
+#   plan    - pull requests. Reads configuration, never the database.
+#   deploy  - pushes to main. Changes the project's resources, never reads its data.
+#   app     - the running application. Uses the database, cannot change its schema.
+#   migrate - the function a deploy runs to change the schema.
+#
+# The repository is private on a GitHub plan without Environments, so deploy trusts
+# the main branch instead of one. The merge is the approval.
+#
+# The pipeline cannot create or edit IAM roles. Grow it per resource type the project
+# adds, never ahead of what it deploys. Route 53 and ACM wait for the domain.
+components:
+  terraform:
+    ci-role-agencia-tracker-plan:
+      metadata:
+        component: project-ci-role
+      backend:
+        s3:
+          workspace_key_prefix: myownlandingzone/ci-role-agencia-tracker-plan
+      vars:
+        project: agencia-tracker
+        role_name: agencia-tracker-ci-plan
+        role_description: Read-only role for terraform plan in GitHub Actions
+        # From: gh api repos/<owner>/<repo>/actions/oidc/customization/sub
+        github_subjects:
+          - repo:PatricioCabrera@45760950/agencia_tracker@1512854870:pull_request
+        inline_policies:
+          # Plan runs with -lock=false, so it never writes.
+          state-read:
+            - actions: [s3:GetObject]
+              resources: ['arn:aws:s3:::tfstate-{{ env "WORKLOADS_ACCOUNT_ID" }}-us-east-1-an/agencia-tracker/*']
+            - actions: [s3:ListBucket]
+              resources: ['arn:aws:s3:::tfstate-{{ env "WORKLOADS_ACCOUNT_ID" }}-us-east-1-an']
+          configuration-read: &configuration-read
+            - actions:
+                - lambda:GetFunction
+                - lambda:GetFunctionCodeSigningConfig
+                - lambda:GetFunctionConcurrency
+                - lambda:GetFunctionConfiguration
+                - lambda:GetPolicy
+                - lambda:ListTags
+                - lambda:ListVersionsByFunction
+              resources: ['arn:aws:lambda:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:function:agencia-tracker-*']
+            - actions: [apigateway:GET]
+              resources:
+                - arn:aws:apigateway:us-east-1::/apis
+                - arn:aws:apigateway:us-east-1::/apis/*
+                - arn:aws:apigateway:us-east-1::/tags/*
+            - actions: [dsql:GetCluster, dsql:GetVpcEndpointServiceName, dsql:ListTagsForResource]
+              resources: ['arn:aws:dsql:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:cluster/*']
+            - actions:
+                - ecr:DescribeRepositories
+                - ecr:GetLifecyclePolicy
+                - ecr:GetRepositoryPolicy
+                - ecr:ListTagsForResource
+              resources: ['arn:aws:ecr:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:repository/agencia-tracker']
+            - actions: [logs:DescribeLogGroups]
+              resources: ['*']
+            - actions: [logs:ListTagsForResource]
+              resources: ['arn:aws:logs:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:log-group:/aws/lambda/agencia-tracker-*']
+            - actions: [iam:GetRole]
+              resources: &function-roles
+                - arn:aws:iam::{{ env "WORKLOADS_ACCOUNT_ID" }}:role/agencia-tracker-app
+                - arn:aws:iam::{{ env "WORKLOADS_ACCOUNT_ID" }}:role/agencia-tracker-migrate
+
+    ci-role-agencia-tracker-deploy:
+      metadata:
+        component: project-ci-role
+      backend:
+        s3:
+          workspace_key_prefix: myownlandingzone/ci-role-agencia-tracker-deploy
+      vars:
+        project: agencia-tracker
+        role_name: agencia-tracker-ci-deploy
+        role_description: Applies and deploys Agencia Tracker from its main branch
+        github_subjects:
+          - repo:PatricioCabrera@45760950/agencia_tracker@1512854870:ref:refs/heads/main
+        inline_policies:
+          configuration-read: *configuration-read
+          state:
+            - actions: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+              resources: ['arn:aws:s3:::tfstate-{{ env "WORKLOADS_ACCOUNT_ID" }}-us-east-1-an/agencia-tracker/*']
+            - actions: [s3:ListBucket]
+              resources: ['arn:aws:s3:::tfstate-{{ env "WORKLOADS_ACCOUNT_ID" }}-us-east-1-an']
+          compute:
+            - sid: Functions
+              actions:
+                - lambda:AddPermission
+                - lambda:CreateFunction
+                - lambda:DeleteFunction
+                - lambda:DeleteFunctionConcurrency
+                - lambda:PublishVersion
+                - lambda:PutFunctionConcurrency
+                - lambda:RemovePermission
+                - lambda:TagResource
+                - lambda:UntagResource
+                - lambda:UpdateFunctionCode
+                - lambda:UpdateFunctionConfiguration
+              resources: ['arn:aws:lambda:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:function:agencia-tracker-*']
+            - sid: RunMigrations
+              actions: [lambda:InvokeFunction]
+              resources: ['arn:aws:lambda:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:function:agencia-tracker-migrate']
+            - sid: PassFunctionRoles
+              actions: [iam:PassRole]
+              resources: *function-roles
+              conditions:
+                - test: StringEquals
+                  variable: iam:PassedToService
+                  values: [lambda.amazonaws.com]
+            - sid: Logs
+              actions:
+                - logs:CreateLogGroup
+                - logs:DeleteLogGroup
+                - logs:PutRetentionPolicy
+                - logs:TagResource
+                - logs:UntagResource
+              resources: ['arn:aws:logs:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:log-group:/aws/lambda/agencia-tracker-*']
+            # An API's ARN has only its generated ID, so this reaches every HTTP API
+            # in the account. Tracker's is the only one.
+            - sid: HttpApi
+              actions: [apigateway:POST, apigateway:PATCH, apigateway:PUT, apigateway:DELETE]
+              resources:
+                - arn:aws:apigateway:us-east-1::/apis
+                - arn:aws:apigateway:us-east-1::/apis/*
+                - arn:aws:apigateway:us-east-1::/tags/*
+          registry:
+            - actions: [ecr:GetAuthorizationToken]
+              resources: ['*']
+            - actions:
+                - ecr:BatchCheckLayerAvailability
+                - ecr:BatchGetImage
+                - ecr:CompleteLayerUpload
+                - ecr:CreateRepository
+                - ecr:DeleteLifecyclePolicy
+                - ecr:DescribeImages
+                - ecr:GetDownloadUrlForLayer
+                - ecr:InitiateLayerUpload
+                - ecr:PutImage
+                - ecr:PutImageScanningConfiguration
+                - ecr:PutImageTagMutability
+                - ecr:PutLifecyclePolicy
+                - ecr:SetRepositoryPolicy
+                - ecr:TagResource
+                - ecr:UntagResource
+                - ecr:UploadLayerPart
+              resources: ['arn:aws:ecr:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:repository/agencia-tracker']
+          # No DeleteCluster: a pipeline must not be able to erase the data. No
+          # DbConnect either, so it cannot read it.
+          database:
+            - sid: Create
+              actions: [dsql:CreateCluster, dsql:TagResource]
+              resources: ['arn:aws:dsql:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:cluster/*']
+              conditions:
+                - test: StringEquals
+                  variable: aws:RequestTag/Project
+                  values: [agencia-tracker]
+            - sid: UpdateOwn
+              actions: [dsql:UpdateCluster, dsql:UpdateClusterRecoveryConfiguration]
+              resources: ['arn:aws:dsql:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:cluster/*']
+              conditions:
+                - test: StringEquals
+                  variable: aws:ResourceTag/Project
+                  values: [agencia-tracker]
+            - sid: ServiceRole
+              actions: [iam:CreateServiceLinkedRole]
+              resources: ['arn:aws:iam::{{ env "WORKLOADS_ACCOUNT_ID" }}:role/aws-service-role/dsql.amazonaws.com/*']
+              conditions:
+                - test: StringEquals
+                  variable: iam:AWSServiceName
+                  values: [dsql.amazonaws.com]
+
+    service-role-agencia-tracker-app:
+      metadata:
+        component: project-service-role
+      backend:
+        s3:
+          workspace_key_prefix: myownlandingzone/service-role-agencia-tracker-app
+      vars:
+        project: agencia-tracker
+        role_name: agencia-tracker-app
+        role_description: What the running Agencia Tracker can do in AWS
+        trusted_service: lambda.amazonaws.com
+        inline_policies:
+          runtime:
+            - actions: [dsql:DbConnect]
+              resources: ['arn:aws:dsql:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:cluster/*']
+              conditions:
+                - test: StringEquals
+                  variable: aws:ResourceTag/Project
+                  values: [agencia-tracker]
+            - actions: [logs:CreateLogStream, logs:PutLogEvents]
+              resources: ['arn:aws:logs:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:log-group:/aws/lambda/agencia-tracker-app:*']
+
+    service-role-agencia-tracker-migrate:
+      metadata:
+        component: project-service-role
+      backend:
+        s3:
+          workspace_key_prefix: myownlandingzone/service-role-agencia-tracker-migrate
+      vars:
+        project: agencia-tracker
+        role_name: agencia-tracker-migrate
+        role_description: Changes the Agencia Tracker schema during a deploy
+        trusted_service: lambda.amazonaws.com
+        inline_policies:
+          runtime:
+            - actions: [dsql:DbConnectAdmin]
+              resources: ['arn:aws:dsql:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:cluster/*']
+              conditions:
+                - test: StringEquals
+                  variable: aws:ResourceTag/Project
+                  values: [agencia-tracker]
+            - actions: [logs:CreateLogStream, logs:PutLogEvents]
+              resources: ['arn:aws:logs:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:log-group:/aws/lambda/agencia-tracker-migrate:*']
