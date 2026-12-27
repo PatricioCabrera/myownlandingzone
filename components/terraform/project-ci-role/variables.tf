@@ -58,6 +58,11 @@ variable "inline_policies" {
     sid       = optional(string)
     actions   = list(string)
     resources = list(string)
+    conditions = optional(list(object({
+      test     = string
+      variable = string
+      values   = list(string)
+    })), [])
   })))
   default = {}
 }
