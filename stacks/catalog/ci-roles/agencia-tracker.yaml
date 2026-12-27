@@ -134,6 +134,12 @@ components:
                 - arn:aws:apigateway:us-east-1::/domainnames/tracker.patriciocabrera.com
                 - arn:aws:apigateway:us-east-1::/domainnames/tracker.patriciocabrera.com/*
                 - arn:aws:apigateway:us-east-1::/tags/*
+            # Stages check tagging as its own action, unlike APIs and domain names.
+            - sid: TagStages
+              actions: [apigateway:TagResource, apigateway:UntagResource]
+              resources:
+                - arn:aws:apigateway:us-east-1::/apis/*/stages
+                - arn:aws:apigateway:us-east-1::/apis/*/stages/*
           # The certificate for one name, proven through DNS.
           domain:
             - sid: RequestCertificate
