@@ -9,7 +9,8 @@
 # the main branch instead of one. The merge is the approval.
 #
 # The pipeline cannot create or edit IAM roles. Grow it per resource type the project
-# adds, never ahead of what it deploys. Route 53 and ACM wait for the domain.
+# adds, never ahead of what it deploys. DNS lives in Cloudflare, so there is no
+# Route 53 here: a person creates the two records, validation and address, once.
 components:
   terraform:
     ci-role-agencia-tracker-plan:
@@ -46,7 +47,13 @@ components:
               resources:
                 - arn:aws:apigateway:us-east-1::/apis
                 - arn:aws:apigateway:us-east-1::/apis/*
+                - arn:aws:apigateway:us-east-1::/domainnames/tracker.patriciocabrera.com
+                - arn:aws:apigateway:us-east-1::/domainnames/tracker.patriciocabrera.com/*
                 - arn:aws:apigateway:us-east-1::/tags/*
+            - actions: [acm:DescribeCertificate, acm:ListTagsForCertificate]
+              resources: ['arn:aws:acm:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:certificate/*']
+            - actions: [events:DescribeRule, events:ListTagsForResource, events:ListTargetsByRule]
+              resources: ['arn:aws:events:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:rule/agencia-tracker-*']
             - actions: [dsql:GetCluster, dsql:GetVpcEndpointServiceName, dsql:ListTagsForResource]
               resources: ['arn:aws:dsql:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:cluster/*']
             - actions:
@@ -123,7 +130,56 @@ components:
               resources:
                 - arn:aws:apigateway:us-east-1::/apis
                 - arn:aws:apigateway:us-east-1::/apis/*
+                - arn:aws:apigateway:us-east-1::/domainnames
+                - arn:aws:apigateway:us-east-1::/domainnames/tracker.patriciocabrera.com
+                - arn:aws:apigateway:us-east-1::/domainnames/tracker.patriciocabrera.com/*
                 - arn:aws:apigateway:us-east-1::/tags/*
+          # The certificate for one name, proven through DNS.
+          domain:
+            - sid: RequestCertificate
+              actions: [acm:RequestCertificate]
+              resources: ['*']
+              conditions:
+                - test: ForAllValues:StringEquals
+                  variable: acm:DomainNames
+                  values: [tracker.patriciocabrera.com]
+                - test: StringEquals
+                  variable: acm:ValidationMethod
+                  values: [DNS]
+                - test: StringEquals
+                  variable: aws:RequestTag/Project
+                  values: [agencia-tracker]
+            - sid: TagCertificate
+              actions: [acm:AddTagsToCertificate]
+              resources: ['arn:aws:acm:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:certificate/*']
+              conditions:
+                - test: StringEquals
+                  variable: aws:RequestTag/Project
+                  values: [agencia-tracker]
+            - sid: DeleteOwnCertificate
+              actions: [acm:DeleteCertificate]
+              resources: ['arn:aws:acm:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:certificate/*']
+              conditions:
+                - test: StringEquals
+                  variable: aws:ResourceTag/Project
+                  values: [agencia-tracker]
+          # The request every few minutes that keeps the function warm.
+          schedule:
+            - sid: Rules
+              actions:
+                - events:DeleteRule
+                - events:PutRule
+                - events:RemoveTargets
+                - events:TagResource
+                - events:UntagResource
+              resources: ['arn:aws:events:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:rule/agencia-tracker-*']
+            - sid: Targets
+              actions: [events:PutTargets]
+              resources: ['arn:aws:events:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:rule/agencia-tracker-*']
+              conditions:
+                - test: ArnEquals
+                  variable: events:TargetArn
+                  values: ['arn:aws:lambda:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:function:agencia-tracker-app']
           registry:
             - actions: [ecr:GetAuthorizationToken]
               resources: ['*']
