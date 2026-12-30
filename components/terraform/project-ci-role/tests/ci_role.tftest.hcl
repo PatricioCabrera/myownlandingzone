@@ -24,6 +24,7 @@ variables {
         conditions = [{ test = "StringEquals", variable = "iam:PassedToService", values = ["ec2.amazonaws.com"] }]
       },
       { actions = ["ec2:DescribeVpcs"], resources = ["*"] },
+      { effect = "Deny", actions = ["ec2:DeleteVpc"], resources = ["*"] },
     ]
   }
 }
@@ -50,4 +51,23 @@ run "rejects_a_wildcard_subject" {
   }
 
   expect_failures = [var.github_subjects]
+}
+
+run "a_statement_allows_unless_it_says_deny" {
+  command = plan
+
+  assert {
+    condition     = join(",", data.aws_iam_policy_document.inline["example"].statement[*].effect) == "Allow,Allow,Deny"
+    error_message = "A Deny that renders as Allow grants what it was written to block."
+  }
+}
+
+run "rejects_an_unknown_effect" {
+  command = plan
+
+  variables {
+    inline_policies = { example = [{ effect = "deny", actions = ["ec2:DeleteVpc"], resources = ["*"] }] }
+  }
+
+  expect_failures = [var.inline_policies]
 }

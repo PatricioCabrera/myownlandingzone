@@ -53,9 +53,10 @@ variable "managed_policy_arns" {
 }
 
 variable "inline_policies" {
-  description = "Inline policies by name. Each is a list of Allow statements."
+  description = "Inline policies by name. Each is a list of statements. effect is Allow unless a broader grant needs an exception."
   type = map(list(object({
     sid       = optional(string)
+    effect    = optional(string, "Allow")
     actions   = list(string)
     resources = list(string)
     conditions = optional(list(object({
@@ -65,4 +66,9 @@ variable "inline_policies" {
     })), [])
   })))
   default = {}
+
+  validation {
+    condition     = alltrue([for s in flatten(values(var.inline_policies)) : contains(["Allow", "Deny"], s.effect)])
+    error_message = "effect must be Allow or Deny."
+  }
 }

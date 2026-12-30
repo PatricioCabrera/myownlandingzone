@@ -21,6 +21,8 @@ env:
   MANAGEMENT_ACCOUNT_ID: ${{ secrets.MANAGEMENT_ACCOUNT_ID }}
   IDENTITY_ACCOUNT_ID: ${{ secrets.IDENTITY_ACCOUNT_ID }}
   WORKLOADS_ACCOUNT_ID: ${{ secrets.WORKLOADS_ACCOUNT_ID }}
+  # Only roles that a person applies use it, so the pipeline renders a placeholder.
+  TRACKER_API_ID: "placeholder"
   TF_VAR_notification_email: ${{ secrets.NOTIFICATION_EMAIL }}
 
 jobs:

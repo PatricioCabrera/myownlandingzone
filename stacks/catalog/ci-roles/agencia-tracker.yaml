@@ -46,7 +46,8 @@ components:
             - actions: [apigateway:GET]
               resources:
                 - arn:aws:apigateway:us-east-1::/apis
-                - arn:aws:apigateway:us-east-1::/apis/*
+                - 'arn:aws:apigateway:us-east-1::/apis/{{ with env "TRACKER_API_ID" }}{{ . }}{{ else }}{{ fail "Set TRACKER_API_ID, see .env.example" }}{{ end }}'
+                - 'arn:aws:apigateway:us-east-1::/apis/{{ with env "TRACKER_API_ID" }}{{ . }}{{ else }}{{ fail "Set TRACKER_API_ID, see .env.example" }}{{ end }}/*'
                 - arn:aws:apigateway:us-east-1::/domainnames/tracker.patriciocabrera.com
                 - arn:aws:apigateway:us-east-1::/domainnames/tracker.patriciocabrera.com/*
                 - arn:aws:apigateway:us-east-1::/tags/*
@@ -123,13 +124,14 @@ components:
                 - logs:TagResource
                 - logs:UntagResource
               resources: ['arn:aws:logs:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:log-group:/aws/lambda/agencia-tracker-*']
-            # An API's ARN has only its generated ID, so this reaches every HTTP API
-            # in the account. Tracker's is the only one.
+            # An API's ARN has only its generated ID, so it comes from .env. If the API is
+            # ever recreated, update it there and apply both roles again.
             - sid: HttpApi
               actions: [apigateway:POST, apigateway:PATCH, apigateway:PUT, apigateway:DELETE]
               resources:
                 - arn:aws:apigateway:us-east-1::/apis
-                - arn:aws:apigateway:us-east-1::/apis/*
+                - 'arn:aws:apigateway:us-east-1::/apis/{{ with env "TRACKER_API_ID" }}{{ . }}{{ else }}{{ fail "Set TRACKER_API_ID, see .env.example" }}{{ end }}'
+                - 'arn:aws:apigateway:us-east-1::/apis/{{ with env "TRACKER_API_ID" }}{{ . }}{{ else }}{{ fail "Set TRACKER_API_ID, see .env.example" }}{{ end }}/*'
                 - arn:aws:apigateway:us-east-1::/domainnames
                 - arn:aws:apigateway:us-east-1::/domainnames/tracker.patriciocabrera.com
                 - arn:aws:apigateway:us-east-1::/domainnames/tracker.patriciocabrera.com/*
@@ -138,8 +140,8 @@ components:
             - sid: TagStages
               actions: [apigateway:TagResource, apigateway:UntagResource]
               resources:
-                - arn:aws:apigateway:us-east-1::/apis/*/stages
-                - arn:aws:apigateway:us-east-1::/apis/*/stages/*
+                - 'arn:aws:apigateway:us-east-1::/apis/{{ with env "TRACKER_API_ID" }}{{ . }}{{ else }}{{ fail "Set TRACKER_API_ID, see .env.example" }}{{ end }}/stages'
+                - 'arn:aws:apigateway:us-east-1::/apis/{{ with env "TRACKER_API_ID" }}{{ . }}{{ else }}{{ fail "Set TRACKER_API_ID, see .env.example" }}{{ end }}/stages/*'
           # The certificate for one name, proven through DNS.
           domain:
             - sid: RequestCertificate

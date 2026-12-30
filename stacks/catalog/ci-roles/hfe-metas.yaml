@@ -1,0 +1,279 @@
+# HFE Metas' roles: the same four as Agencia Tracker's, see catalog/ci-roles/agencia-tracker.
+# A private repository, Lambda behind API Gateway, and its own Aurora DSQL cluster, so
+# neither project can read the other's data.
+#
+# Deploy trusts the main branch, for the same reason as Tracker. The pipeline cannot
+# create IAM roles, delete the database or connect to it.
+components:
+  terraform:
+    ci-role-hfe-metas-plan:
+      metadata:
+        component: project-ci-role
+      backend:
+        s3:
+          workspace_key_prefix: myownlandingzone/ci-role-hfe-metas-plan
+      vars:
+        project: hfe-metas
+        role_name: hfe-metas-ci-plan
+        role_description: Read-only role for terraform plan in GitHub Actions
+        # From: gh api repos/<owner>/<repo>/actions/oidc/customization/sub
+        github_subjects:
+          - repo:PatricioCabrera@45760950/hfe-metas@1517337382:pull_request
+        inline_policies:
+          # Plan runs with -lock=false, so it never writes.
+          state-read:
+            - actions: [s3:GetObject]
+              resources: ['arn:aws:s3:::tfstate-{{ env "WORKLOADS_ACCOUNT_ID" }}-us-east-1-an/hfe-metas/*']
+            - actions: [s3:ListBucket]
+              resources: ['arn:aws:s3:::tfstate-{{ env "WORKLOADS_ACCOUNT_ID" }}-us-east-1-an']
+          configuration-read: &configuration-read
+            - actions:
+                - lambda:GetFunction
+                - lambda:GetFunctionCodeSigningConfig
+                - lambda:GetFunctionConcurrency
+                - lambda:GetFunctionConfiguration
+                - lambda:GetPolicy
+                - lambda:ListTags
+                - lambda:ListVersionsByFunction
+              resources: ['arn:aws:lambda:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:function:hfe-metas-*']
+            - actions: [apigateway:GET]
+              resources:
+                - arn:aws:apigateway:us-east-1::/apis
+                - arn:aws:apigateway:us-east-1::/apis/*
+                - arn:aws:apigateway:us-east-1::/domainnames/hfe.patriciocabrera.com
+                - arn:aws:apigateway:us-east-1::/domainnames/hfe.patriciocabrera.com/*
+                - arn:aws:apigateway:us-east-1::/tags/*
+            - actions: [acm:DescribeCertificate, acm:ListTagsForCertificate]
+              resources: ['arn:aws:acm:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:certificate/*']
+            - actions: [events:DescribeRule, events:ListTagsForResource, events:ListTargetsByRule]
+              resources: ['arn:aws:events:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:rule/hfe-metas-*']
+            - actions: [dsql:GetCluster, dsql:GetVpcEndpointServiceName, dsql:ListTagsForResource]
+              resources: ['arn:aws:dsql:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:cluster/*']
+            - actions:
+                - ecr:DescribeRepositories
+                - ecr:GetLifecyclePolicy
+                - ecr:GetRepositoryPolicy
+                - ecr:ListTagsForResource
+              resources: ['arn:aws:ecr:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:repository/hfe-metas']
+            - actions: [logs:DescribeLogGroups]
+              resources: ['*']
+            - actions: [logs:ListTagsForResource]
+              resources: ['arn:aws:logs:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:log-group:/aws/lambda/hfe-metas-*']
+            - actions: [iam:GetRole]
+              resources: &function-roles
+                - arn:aws:iam::{{ env "WORKLOADS_ACCOUNT_ID" }}:role/hfe-metas-app
+                - arn:aws:iam::{{ env "WORKLOADS_ACCOUNT_ID" }}:role/hfe-metas-migrate
+          not-tracker: &not-tracker
+            - sid: NotTrackersApi
+              effect: Deny
+              actions: ['apigateway:*']
+              resources:
+                - 'arn:aws:apigateway:us-east-1::/apis/{{ with env "TRACKER_API_ID" }}{{ . }}{{ else }}{{ fail "Set TRACKER_API_ID, see .env.example" }}{{ end }}'
+                - 'arn:aws:apigateway:us-east-1::/apis/{{ with env "TRACKER_API_ID" }}{{ . }}{{ else }}{{ fail "Set TRACKER_API_ID, see .env.example" }}{{ end }}/*'
+
+    ci-role-hfe-metas-deploy:
+      metadata:
+        component: project-ci-role
+      backend:
+        s3:
+          workspace_key_prefix: myownlandingzone/ci-role-hfe-metas-deploy
+      vars:
+        project: hfe-metas
+        role_name: hfe-metas-ci-deploy
+        role_description: Applies and deploys HFE Metas from its main branch
+        github_subjects:
+          - repo:PatricioCabrera@45760950/hfe-metas@1517337382:ref:refs/heads/main
+        inline_policies:
+          configuration-read: *configuration-read
+          not-tracker: *not-tracker
+          state:
+            - actions: [s3:GetObject, s3:PutObject, s3:DeleteObject]
+              resources: ['arn:aws:s3:::tfstate-{{ env "WORKLOADS_ACCOUNT_ID" }}-us-east-1-an/hfe-metas/*']
+            - actions: [s3:ListBucket]
+              resources: ['arn:aws:s3:::tfstate-{{ env "WORKLOADS_ACCOUNT_ID" }}-us-east-1-an']
+          compute:
+            - sid: Functions
+              actions:
+                - lambda:AddPermission
+                - lambda:CreateFunction
+                - lambda:DeleteFunction
+                - lambda:DeleteFunctionConcurrency
+                - lambda:PublishVersion
+                - lambda:PutFunctionConcurrency
+                - lambda:RemovePermission
+                - lambda:TagResource
+                - lambda:UntagResource
+                - lambda:UpdateFunctionCode
+                - lambda:UpdateFunctionConfiguration
+              resources: ['arn:aws:lambda:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:function:hfe-metas-*']
+            - sid: RunMigrations
+              actions: [lambda:InvokeFunction]
+              resources: ['arn:aws:lambda:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:function:hfe-metas-migrate']
+            - sid: PassFunctionRoles
+              actions: [iam:PassRole]
+              resources: *function-roles
+              conditions:
+                - test: StringEquals
+                  variable: iam:PassedToService
+                  values: [lambda.amazonaws.com]
+            - sid: Logs
+              actions:
+                - logs:CreateLogGroup
+                - logs:DeleteLogGroup
+                - logs:PutRetentionPolicy
+                - logs:TagResource
+                - logs:UntagResource
+              resources: ['arn:aws:logs:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:log-group:/aws/lambda/hfe-metas-*']
+            # An API's ARN has only its generated ID, and this one does not exist until
+            # the first deploy. So this reaches every HTTP API, and not-tracker takes
+            # out the other one. A third API in the account needs its own exception.
+            - sid: HttpApi
+              actions: [apigateway:POST, apigateway:PATCH, apigateway:PUT, apigateway:DELETE]
+              resources:
+                - arn:aws:apigateway:us-east-1::/apis
+                - arn:aws:apigateway:us-east-1::/apis/*
+                - arn:aws:apigateway:us-east-1::/domainnames
+                - arn:aws:apigateway:us-east-1::/domainnames/hfe.patriciocabrera.com
+                - arn:aws:apigateway:us-east-1::/domainnames/hfe.patriciocabrera.com/*
+                - arn:aws:apigateway:us-east-1::/tags/*
+            # Stages check tagging as its own action, unlike APIs and domain names.
+            - sid: TagStages
+              actions: [apigateway:TagResource, apigateway:UntagResource]
+              resources:
+                - arn:aws:apigateway:us-east-1::/apis/*/stages
+                - arn:aws:apigateway:us-east-1::/apis/*/stages/*
+          # The certificate for one name, proven through DNS.
+          domain:
+            - sid: RequestCertificate
+              actions: [acm:RequestCertificate]
+              resources: ['*']
+              conditions:
+                - test: ForAllValues:StringEquals
+                  variable: acm:DomainNames
+                  values: [hfe.patriciocabrera.com]
+                - test: StringEquals
+                  variable: acm:ValidationMethod
+                  values: [DNS]
+                - test: StringEquals
+                  variable: aws:RequestTag/Project
+                  values: [hfe-metas]
+            - sid: TagCertificate
+              actions: [acm:AddTagsToCertificate]
+              resources: ['arn:aws:acm:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:certificate/*']
+              conditions:
+                - test: StringEquals
+                  variable: aws:RequestTag/Project
+                  values: [hfe-metas]
+            - sid: DeleteOwnCertificate
+              actions: [acm:DeleteCertificate]
+              resources: ['arn:aws:acm:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:certificate/*']
+              conditions:
+                - test: StringEquals
+                  variable: aws:ResourceTag/Project
+                  values: [hfe-metas]
+          # The request every few minutes that keeps the function warm.
+          schedule:
+            - sid: Rules
+              actions:
+                - events:DeleteRule
+                - events:PutRule
+                - events:RemoveTargets
+                - events:TagResource
+                - events:UntagResource
+              resources: ['arn:aws:events:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:rule/hfe-metas-*']
+            - sid: Targets
+              actions: [events:PutTargets]
+              resources: ['arn:aws:events:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:rule/hfe-metas-*']
+              conditions:
+                - test: ArnEquals
+                  variable: events:TargetArn
+                  values: ['arn:aws:lambda:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:function:hfe-metas-app']
+          registry:
+            - actions: [ecr:GetAuthorizationToken]
+              resources: ['*']
+            - actions:
+                - ecr:BatchCheckLayerAvailability
+                - ecr:BatchGetImage
+                - ecr:CompleteLayerUpload
+                - ecr:CreateRepository
+                - ecr:DeleteLifecyclePolicy
+                - ecr:DescribeImages
+                - ecr:GetDownloadUrlForLayer
+                - ecr:InitiateLayerUpload
+                - ecr:PutImage
+                - ecr:PutImageScanningConfiguration
+                - ecr:PutImageTagMutability
+                - ecr:PutLifecyclePolicy
+                - ecr:SetRepositoryPolicy
+                - ecr:TagResource
+                - ecr:UntagResource
+                - ecr:UploadLayerPart
+              resources: ['arn:aws:ecr:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:repository/hfe-metas']
+          # No DeleteCluster: a pipeline must not be able to erase the data. No
+          # DbConnect either, so it cannot read it.
+          database:
+            - sid: Create
+              actions: [dsql:CreateCluster, dsql:TagResource]
+              resources: ['arn:aws:dsql:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:cluster/*']
+              conditions:
+                - test: StringEquals
+                  variable: aws:RequestTag/Project
+                  values: [hfe-metas]
+            - sid: UpdateOwn
+              actions: [dsql:UpdateCluster, dsql:UpdateClusterRecoveryConfiguration]
+              resources: ['arn:aws:dsql:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:cluster/*']
+              conditions:
+                - test: StringEquals
+                  variable: aws:ResourceTag/Project
+                  values: [hfe-metas]
+            - sid: ServiceRole
+              actions: [iam:CreateServiceLinkedRole]
+              resources: ['arn:aws:iam::{{ env "WORKLOADS_ACCOUNT_ID" }}:role/aws-service-role/dsql.amazonaws.com/*']
+              conditions:
+                - test: StringEquals
+                  variable: iam:AWSServiceName
+                  values: [dsql.amazonaws.com]
+
+    service-role-hfe-metas-app:
+      metadata:
+        component: project-service-role
+      backend:
+        s3:
+          workspace_key_prefix: myownlandingzone/service-role-hfe-metas-app
+      vars:
+        project: hfe-metas
+        role_name: hfe-metas-app
+        role_description: What the running HFE Metas can do in AWS
+        trusted_service: lambda.amazonaws.com
+        inline_policies:
+          runtime:
+            - actions: [dsql:DbConnect]
+              resources: ['arn:aws:dsql:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:cluster/*']
+              conditions:
+                - test: StringEquals
+                  variable: aws:ResourceTag/Project
+                  values: [hfe-metas]
+            - actions: [logs:CreateLogStream, logs:PutLogEvents]
+              resources: ['arn:aws:logs:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:log-group:/aws/lambda/hfe-metas-app:*']
+
+    service-role-hfe-metas-migrate:
+      metadata:
+        component: project-service-role
+      backend:
+        s3:
+          workspace_key_prefix: myownlandingzone/service-role-hfe-metas-migrate
+      vars:
+        project: hfe-metas
+        role_name: hfe-metas-migrate
+        role_description: Changes the HFE Metas schema during a deploy
+        trusted_service: lambda.amazonaws.com
+        inline_policies:
+          runtime:
+            - actions: [dsql:DbConnectAdmin]
+              resources: ['arn:aws:dsql:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:cluster/*']
+              conditions:
+                - test: StringEquals
+                  variable: aws:ResourceTag/Project
+                  values: [hfe-metas]
+            - actions: [logs:CreateLogStream, logs:PutLogEvents]
+              resources: ['arn:aws:logs:us-east-1:{{ env "WORKLOADS_ACCOUNT_ID" }}:log-group:/aws/lambda/hfe-metas-migrate:*']
