@@ -48,6 +48,18 @@ variable "alert_thresholds" {
   default     = [50, 80, 100]
 }
 
+variable "project_limits_usd" {
+  description = "Monthly budget in USD by project. The key is the value of its Project tag."
+  type        = map(number)
+  default     = {}
+}
+
+variable "project_alert_thresholds" {
+  description = "Percentages of a project's budget that send an alert"
+  type        = set(number)
+  default     = [50, 100]
+}
+
 variable "anomaly_threshold_usd" {
   description = "Minimum total impact, in USD, for a cost anomaly to send an alert"
   type        = number

@@ -8,6 +8,7 @@ import:
   - catalog/ci-identity
   - catalog/ci-roles/cloudlaunchpad
   - catalog/ci-roles/agencia-tracker
+  - catalog/ci-roles/hfe-metas
 
 vars:
   stage: workloads
@@ -40,6 +41,8 @@ components:
         limit_usd: 10
         # A $3 anomaly is 30% of the month here; the $100 default would never fire.
         anomaly_threshold_usd: 3
+        project_limits_usd:
+          hfe-metas: 2
         # Created by CloudLaunchpad before the platform adopted them. AWS replaces
         # both when renamed.
         budget_name: budget-cloudlaunchpad-monthly

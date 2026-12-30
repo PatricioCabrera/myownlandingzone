@@ -63,6 +63,35 @@ resource "aws_budgets_budget" "monthly" {
   }
 }
 
+# One project's share of the account, by its Project tag. It warns, it does not stop
+# anything. Project must be active as a cost allocation tag in the management account.
+resource "aws_budgets_budget" "project" {
+  for_each = var.project_limits_usd
+
+  name         = "project-${each.key}"
+  budget_type  = "COST"
+  limit_amount = tostring(each.value)
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  cost_filter {
+    name   = "TagKeyValue"
+    values = [format("user:Project$%s", each.key)]
+  }
+
+  dynamic "notification" {
+    for_each = var.project_alert_thresholds
+
+    content {
+      comparison_operator       = "GREATER_THAN"
+      threshold                 = notification.value
+      threshold_type            = "PERCENTAGE"
+      notification_type         = "ACTUAL"
+      subscriber_sns_topic_arns = [aws_sns_topic.alerts.arn]
+    }
+  }
+}
+
 # AWS allows one SERVICE-dimension monitor per account, which is why it lives
 # here and not in any project.
 resource "aws_ce_anomaly_monitor" "services" {
